@@ -1162,3 +1162,8 @@ Web45f99a1：console专用_display_jpeg Q55/最大640×480（当前源strided544
 ## 2026-12-04 real2sim 三相机静态快照
 
 用户要求三路看到桌面AprilTag并保存图像/状态，手机环拍由用户操作。现场相机原已在线、模型offline/无writer/motioninactive；只读ROS订阅选取完整三图最小源时间差12.831ms，保存在Cobot /media/agilex/Getea1/jiaan/data/calibration/real2sim/20261204T063248Z/。原生无损left/high/right.png视觉检查三路均覆盖整张纸/四Tag，无需移动。保存三CameraInfo、五臂JointState、前左/右/中末端、示教/故障、最新TF、ROS参数/节点/topic/挂载及SHA manifest。tf_static未收到、TF仅最新消息而非完整树；未进行Tag/手眼外参求解，Tag码族/实测黑框边长/间距待用户提供，手机原视频待用户保持完全相同静态布局环拍。无节点重启/归位/回放/使能/运动。A6000证据本项目outputs/real2sim-20261204/{capture-readonly.py,capture-result.json,manifest.json}，原图留现场单份；这是数据快照，不等于real2sim标定验收。
+
+
+## 2026-12-14 相机停止与重新启动
+
+现场三台 USB 相机接线恢复后，右相机旧 ROS 注册指向已拒绝连接的节点。旧启动脚本只看注册名，误拒绝再次启动。Control 2fb9967 对三个相机节点检查实际 XML-RPC 响应，仅容许明确拒绝连接的残留注册，并增设 cameras_down.sh 复用 control.py stop cameras。现场验证停止退出为 0、重新启动后左中右连续出帧，三路网页 MJPEG 均通过读取检查。未重启网页。
