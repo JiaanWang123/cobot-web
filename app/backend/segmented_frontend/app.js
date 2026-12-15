@@ -1885,9 +1885,13 @@ async function chooseCollection(kind) {
 }
 function syncCameraStreams() {
   const activePage=document.querySelector('[data-page].active');
-  for(const image of $$('img[data-camera]')){
-    const dock=document.querySelector('#camera-dock');
-    const shouldStream=!document.hidden&&((dock&&dock.contains(image))?Boolean(window.CobotWorkspaceUI&&window.CobotWorkspaceUI.cameraVisible()):(activePage&&activePage.contains(image)));
+  const dock=document.querySelector('#camera-dock');
+  const images=$$('img[data-camera]');
+  const visible=images.filter(image=>!document.hidden && (dock?.contains(image)
+    ? window.CobotWorkspaceUI?.cameraVisible() : activePage?.contains(image)));
+  if(window.CobotCameraLive?.sync(visible, syncCameraStreams)) return;
+  for(const image of images){
+    const shouldStream=visible.includes(image);
     if(!image.dataset.streamRetryBound){
       image.addEventListener('error',()=>{
         image.removeAttribute('src');
@@ -1916,6 +1920,7 @@ function syncCameraStreams() {
   }
 }
 function repairBlankCameraStreams(state) {
+  if(window.CobotCameraLive?.isActive()) return;
   const activePage=document.querySelector('[data-page].active');
   const now=Date.now();
   for(const image of $$('img[data-camera]')){
@@ -1970,7 +1975,9 @@ async function refreshCameraTriplet() {
     const state = await request('/api/console/cameras');
     const next = window.CobotCameraSyncUI.transition(cameraViewState, state);
     cameraViewState = next; status = next.status;
-    const warning = window.CobotCameraSyncUI.warning(state);
+    const skew = window.CobotCameraLive?.skew();
+    const warning = skew != null && state.available_keys?.length === 3
+      ? `三路在线 · 同屏预览 · 时间偏差 ${skew} ms` : window.CobotCameraSyncUI.warning(state);
     const dockHealth=$('#camera-dock-health');
     if(dockHealth){dockHealth.dataset.status=status;dockHealth.textContent=warning;}
     for (const label of $$('[data-camera-sync-status], #camera-sync-status')) {

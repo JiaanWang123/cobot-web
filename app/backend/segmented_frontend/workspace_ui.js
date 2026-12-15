@@ -134,6 +134,7 @@
     const controls=element("div","camera-dock-controls");
     const reconnect=element("button","ghost","重连");reconnect.type="button";reconnect.title="重新连接浏览器预览流，不重启 ROS 相机节点";
     reconnect.addEventListener("click",()=>{
+      root.CobotCameraLive?.reset();
       for(const image of $$("#camera-dock img[data-camera]")){image.removeAttribute("src");delete image.dataset.streaming;}
       if(typeof root.CobotWorkspaceUI.cameraChanged==="function")root.CobotWorkspaceUI.cameraChanged();
       report("已重新连接画面；若仍冻结，请查看相机节点状态。","success","相机");

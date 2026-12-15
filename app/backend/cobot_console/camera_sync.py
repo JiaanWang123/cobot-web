@@ -39,7 +39,10 @@ def _display_jpeg(image: np.ndarray) -> bytes:
     """Lightweight console display only; never change native/evidence images."""
     height, width = image.shape[:2]
     stride = max(1, math.ceil(width / 640), math.ceil(height / 480))
-    if stride > 1:
+    if stride > 1 and width % stride == height % stride == 0:
+        # Same sample coordinates as slicing, without NumPy's strided RGB copy.
+        image = cv2.resize(image, (width // stride, height // stride), interpolation=cv2.INTER_NEAREST)
+    elif stride > 1:
         image = np.ascontiguousarray(image[::stride, ::stride])
     ok, encoded = cv2.imencode('.jpg', image, [int(cv2.IMWRITE_JPEG_QUALITY), DISPLAY_JPEG_QUALITY])
     if not ok:
@@ -171,6 +174,9 @@ class SynchronizedCameraPreview:
     def preview_image(self, key: str, *, generation=None, camera_generation=None) -> bytes:
         return self._preview.image(key, generation=generation, camera_generation=camera_generation)
 
+    def preview_batch(self, previous=None):
+        return self._preview.batch(previous)
+
     def preview_frame(self, key: str):
         return self._preview.frame(key)
 
@@ -184,6 +190,8 @@ class IndependentCameraPreview:
         self._period = 1.0 / float(preview_fps)
         self._lock = RLock()
         self._generation = 0
+        self._sampled_at = None
+        self._latest = None
         self._streams = {key: dict(generation=0, sequence=0, last_advance=None,
             last_attempt=None, image=None, shape=None, times=deque(maxlen=60),
             status='unavailable', error_code='camera_unavailable') for key in CAMERA_KEYS}
@@ -191,7 +199,15 @@ class IndependentCameraPreview:
     def state(self) -> Dict[str, Any]:
         with self._lock:
             now = float(self._clock())
-            snapshot = self._cache.snapshot(now)
+            # The cache deep-copies all selected arrays under its writer lock.
+            # Share this one snapshot across status, legacy MJPEG and live viewers.
+            if (self._encoder is _display_jpeg and self._latest is not None
+                    and self._latest['available_keys']
+                    and 0 <= now - self._sampled_at < self._period):
+                return self._latest
+            snapshot = self._cache.snapshot(self._clock, keys=CAMERA_KEYS)
+            self._sampled_at = now
+            now = snapshot.now
             cameras, updated = {}, False
             for key, stream in self._streams.items():
                 sequence = snapshot.sequence(key)
@@ -206,10 +222,13 @@ class IndependentCameraPreview:
                     stream.update(status='frozen', error_code='camera_frozen')
                 elif sequence != stream['sequence']:
                     attempt = stream['last_attempt']
-                    if attempt is None or now-attempt >= self._period:
-                        stream['last_attempt'] = now
+                    if attempt is None or self._sampled_at-attempt >= self._period:
+                        stream['last_attempt'] = self._sampled_at
                         try:
-                            image = snapshot.get(key)
+                            # The snapshot already owns a private copy. Only the
+                            # built-in read-only encoder may borrow this array.
+                            image = (snapshot.entries[key].value if self._encoder is _display_jpeg
+                                     else snapshot.get(key))
                             if (not isinstance(image, np.ndarray) or image.dtype != np.uint8
                                     or image.ndim != 3 or image.shape[-1] != 3):
                                 raise ValueError('invalid camera image')
@@ -251,7 +270,7 @@ class IndependentCameraPreview:
                 skew = max(timestamps)-min(timestamps)
             status = ('ready' if math.isfinite(skew) and skew <= self._max_skew else 'desynced') if skew is not None else ('degraded' if ready else 'unavailable')
             advances = [s['last_advance'] for s in self._streams.values() if s['last_advance'] is not None]
-            return dict(status=status, generation=self._generation, cameras=cameras,
+            self._latest = dict(status=status, generation=self._generation, cameras=cameras,
                 error_code=None if status == 'ready' else {'degraded':'camera_partial',
                     'unavailable':'camera_unavailable','desynced':'camera_desynced'}[status],
                 sequences={key:cameras[key]['sequence'] for key in CAMERA_KEYS},
@@ -263,6 +282,19 @@ class IndependentCameraPreview:
                 skew_ms=None if skew is None else skew*1000.0, timestamp_clock=clock,
                 last_advance_age_sec=None if not advances else max(0.0, now-max(advances)))
 
+            return self._latest
+
+    def batch(self, previous=None):
+        with self._lock:
+            if self._sampled_at is not None and previous == self._sampled_at:
+                remaining = self._period - (self._clock() - previous)
+                if remaining > 0:
+                    return remaining, None
+            state = self.state()
+            frames = tuple(s['image'] if s['status'] == 'ready' else b''
+                           for s in self._streams.values())
+            return self._sampled_at, (state, frames)
+
     def frame(self, key):
         # State refresh and the immutable JPEG must describe the same frame.
         # Another MJPEG client's refresh must not invalidate it in between.
@@ -271,7 +303,7 @@ class IndependentCameraPreview:
             camera = state['cameras'].get(key)
             if camera is None or camera['status'] != 'ready':
                 return state, None
-            return state, self.image(key, camera_generation=camera['generation'])
+            return state, self._streams[key]['image']
 
     def image(self, key, *, generation=None, camera_generation=None):
         if key not in CAMERA_KEYS:

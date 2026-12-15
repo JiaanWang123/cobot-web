@@ -236,7 +236,7 @@ def create_app(
         response = await call_next(request)
         if request.url.path in {"/", "/index.html"}:
             response.headers["Cache-Control"] = "no-store, max-age=0"
-            response.headers["X-Cobot-UI-Revision"] = "20261115-replay-quality"
+            response.headers["X-Cobot-UI-Revision"] = "20261215-camera-live"
         return response
 
     if os.environ.get("COBOT_READ_ONLY") == "1":
@@ -703,6 +703,9 @@ def create_app(
                 return device_controller.start(request.operation, request.confirmation_token)
         except DeviceControlError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+
+    from .camera_stream import install_camera_stream
+    install_camera_stream(application, camera_preview)
 
     @application.get("/api/console/cameras")
     def console_cameras() -> Dict[str, object]:
